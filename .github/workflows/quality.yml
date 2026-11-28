@@ -1,0 +1,136 @@
+name: Quality checks
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  release-publisher:
+    name: Release publisher checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # 公开快照里会剔除内部发行脚本，此时这组检查没有可执行对象，明确跳过而不是空跑。
+      - name: Detect release maintenance scripts
+        id: release-scripts
+        run: |
+          if [ -f scripts/test_publish_desktop_r2.py ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "release maintenance scripts are not part of this snapshot; skipping"
+          fi
+      - name: Test immutable publication and activation
+        if: steps.release-scripts.outputs.present == 'true'
+        run: python3 -m unittest discover -s scripts -p 'test_publish_desktop_r2.py'
+      - name: Test platform shelf convergence
+        if: steps.release-scripts.outputs.present == 'true'
+        run: python3 -m unittest discover -s scripts -p 'test_pin_model_catalog.py'
+      - name: Test H3 model card seeding
+        if: steps.release-scripts.outputs.present == 'true'
+        run: python3 -m unittest discover -s scripts -p 'test_seed_minimax_h3.py'
+      - name: Test fal image model seeding
+        if: steps.release-scripts.outputs.present == 'true'
+        run: python3 -m unittest discover -s scripts -p 'test_seed_fal_image_models.py'
+
+  backend:
+    name: Backend checks
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache: true
+          cache-dependency-path: backend/go.sum
+      - name: Check formatting
+        run: test -z "$(gofmt -l .)"
+      - name: Build official protocol packages
+        run: sh ../plugin-packages/build-packages.sh
+      - name: Run Go tests
+        run: go test ./...
+
+  web:
+    name: Web checks
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.9
+      - name: Reject leftover package manager lockfiles
+        working-directory: ${{ github.workspace }}
+        run: |
+          leftover=0
+          for file in web/pnpm-lock.yaml web/package-lock.json web/yarn.lock; do
+            if [ -f "$file" ]; then
+              echo "forbidden lockfile: $file"
+              leftover=1
+            fi
+          done
+          if [ "$leftover" -ne 0 ]; then
+            echo "web installs from bun.lock only"
+            exit 1
+          fi
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+      # 公开快照导出脚本依赖 rsync，最小化 runner 镜像不一定预装。
+      - name: Install release snapshot tooling
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends rsync
+      - name: Check formatting
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          # 新仓库的首次推送没有可比基线（before 全 0），此时不应把整棵树当成“改动文件”。
+          if ! git rev-parse --verify --quiet "$BASE_SHA^{commit}" >/dev/null; then
+            echo "No base commit for $BASE_SHA; skipping changed-file formatting gate."
+            exit 0
+          fi
+          changed_files=()
+          repo_prefix="$(git rev-parse --show-prefix)"
+          while IFS= read -r -d '' file; do
+            case "$file" in
+              *.css|*.html|*.json|*.js|*.jsx|*.md|*.mdx|*.mjs|*.cjs|*.ts|*.tsx|*.yaml|*.yml)
+                base_path="${repo_prefix}${file}"
+                if git cat-file -e "$BASE_SHA:$base_path" 2>/dev/null \
+                  && ! diff -q \
+                    <(git show "$BASE_SHA:$base_path") \
+                    <(git show "$BASE_SHA:$base_path" | bunx prettier --ignore-path /dev/null --stdin-filepath "$file") \
+                    >/dev/null; then
+                  echo "Skipping legacy unformatted file: $file"
+                  continue
+                fi
+                changed_files+=("$file")
+                ;;
+            esac
+          done < <(git diff --relative --name-only --diff-filter=ACMR -z "$BASE_SHA" "$GITHUB_SHA" -- .)
+          if (( ${#changed_files[@]} > 0 )); then
+            bunx prettier --check "${changed_files[@]}"
+          else
+            echo "No changed web files require formatting checks."
+          fi
+      - name: Typecheck
+        run: bun run typecheck
+      - name: Lint retired Ant Design APIs
+        run: bun run lint
+      - name: Run tests
+        run: bun run test
+      # ubuntu-latest 预装 google-chrome；脚本的解析顺序已覆盖该路径，
+      # 因此不引入第三方 setup action，也不需要任何 secret。
+      - name: Director P0 Chrome E2E
+        run: |
+          google-chrome --version || chromium --version
+          bun run test:director:e2e

@@ -1,0 +1,7 @@
+{
+  "framework": "vite",
+  "installCommand": "bun install",
+  "buildCommand": "BEEFTV_HOSTED_AUTH=1 bun run build",
+  "outputDirectory": "dist",
+  "rewrites": [{ "source": "/(.*)", "destination": "/index.html" }]
+}
