@@ -127,6 +127,7 @@ rsync -a \
     --exclude='plugin-packages/*.beeftv-plugin' \
     --exclude='plugin-packages/official-payment-*' \
     --exclude='.github/workflows/publish-images.yml' \
+    --exclude='.github/workflows/public-release-guard.yml' \
     --exclude='.github/workflows/release-desktop.yml' \
     --exclude='*.db' \
     --exclude='*.db-*' \

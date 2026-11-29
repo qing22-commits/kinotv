@@ -49,7 +49,7 @@ find "$root" -mindepth 1 \( -path "$root/.git" -o -path "$root/.git/*" \) -prune
         */web/src/pages/wallet/*|*/web/src/pages/support/*|*/web/src/pages/settings/account-*|*/web/src/pages/settings/hosted-account-center.tsx)
             printf '%s\n' "$relative"
             ;;
-        */docs/credits-billing.md|*/docs/wallet-design-spec.md|*/docs/hosted-auth.md|*/docs/hosted-deployment.md|*/docs/channel-failover.md)
+        */docs/credits-billing.md|*/docs/wallet-design-spec.md|*/docs/hosted-auth.md|*/docs/hosted-deployment.md|*/docs/channel-failover.md|*/.github/workflows/public-release-guard.yml)
             printf '%s\n' "$relative"
             ;;
         */web/public/welcome/credits.html|*/docker-compose.server.yml|*/docker-compose.deploy.yml|*/docker-compose.build.yml)
